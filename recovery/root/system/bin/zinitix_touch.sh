@@ -21,14 +21,18 @@
 # Zinitix touch
 #
 # The touch controller comes with the panel: FocalTech FT3418 or Zinitix
-# ZT7650M. A Zinitix controller only reports touches once the kernel has
-# powered the panel down and brought it up again. Android does that the
-# first time the screen goes off. Recovery starts with the panel still on
-# from the bootloader, and OrangeFox never powers it down (it only dims it,
-# see TW_NO_SCREEN_BLANK), so touch stayed dead. Once the driver is up, this
-# turns the display off and on with display_cycle, before OrangeFox takes
-# the display. That is the order that was tested: driver first, then the
-# display.
+# ZT7650M. A Zinitix controller only reports touches once the panel sends
+# it a sync signal, and the panel only does that after the kernel has run
+# the panel's start-up commands (TSP VSYNC ON is one of them). The panel
+# the bootloader starts does not send it. Android runs those commands the
+# first time the screen goes off and on. OrangeFox never powers the panel
+# down (it only dims it, see TW_NO_SCREEN_BLANK), so this turns the display
+# off and on with display_cycle, once the touch driver and Samsung's panel
+# driver are both up and before OrangeFox takes the display.
+#
+# Powering the panel down also cuts the controller's I/O supply (lcd_vddi),
+# so the controller only answers again once the touch driver's watchdog
+# resets it, at most 5.6 seconds after the panel is back.
 #
 # The driver is loaded here rather than by OrangeFox so that it does not
 # find zt7650m_a15.bin. It flashes that file whenever it is newer than the
@@ -47,6 +51,7 @@ PATH=/system/bin:/sbin:$PATH
 MODDIR=/lib/modules
 MODULE=zt7650m_ts.ko
 DRIVER=/sys/bus/i2c/drivers/zt_ts_device
+LCD_TYPE=/sys/class/lcd/panel/lcd_type
 TAG=zinitix_touch
 
 # The kernel log rotates within seconds of boot here, so the lines also go
@@ -56,6 +61,28 @@ LOG=/tmp/recovery.log
 log() {
 	echo "$TAG: $*" > /dev/kmsg
 	echo "$TAG: $*" >> $LOG
+}
+
+# The panel driver (mcd-panel) sets itself up from a timer 5 seconds after
+# its module loads, about 2 seconds after this script starts. Before that,
+# an off and on never reaches the panel: the off goes to a panel driver
+# that is not set up and does nothing, and the on sets it up there and
+# then, finds the panel running from the bootloader and skips the start-up
+# commands. lcd_type starts with the panel vendor once the driver has read
+# its panel data, about 0.2 seconds before it is done.
+panel_ready() {
+	grep -q '^[A-Za-z]' $LCD_TYPE 2>/dev/null
+}
+
+wait_for_panel() {
+	i=0
+	while ! panel_ready; do
+		[ -e $LCD_TYPE ] && [ $i -lt 100 ] || return 1
+		sleep 0.1
+		i=$((i + 1))
+	done
+	sleep 0.5
+	log "panel driver set up after $((i * 100)) ms"
 }
 
 if [ -e /vendor/firmware/zt7650m_a15.bin ]; then
@@ -80,15 +107,25 @@ done
 insmod "$MODDIR/$MODULE" 2>/dev/null
 
 for dev in "$DRIVER"/*-*; do
-	if [ -e "$dev" ]; then
-		log "Zinitix touch is up, without flashing its firmware"
-		if display_cycle 2>> $LOG; then
-			log "display turned off and on, touch should work"
-		else
-			log "display_cycle failed, touch stays dead until the screen has really been off"
-		fi
-		exit 0
+	[ -e "$dev" ] || continue
+	log "Zinitix touch is up, without flashing its firmware"
+	cycles=1
+	if ! wait_for_panel; then
+		# The first on sets the panel driver up, so the second off and
+		# on reaches the panel
+		log "lcd_type never named the panel vendor, so the panel driver may not be set up; turning the display off and on twice"
+		cycles=2
 	fi
+	n=0
+	while [ $n -lt $cycles ]; do
+		if ! display_cycle 2>> $LOG; then
+			log "display_cycle failed, touch stays dead until the screen has really been off"
+			exit 0
+		fi
+		n=$((n + 1))
+	done
+	log "display turned off and on, touch should answer within 6 seconds"
+	exit 0
 done
 log "no Zinitix touch controller (a FocalTech panel, or the probe failed)"
 exit 0
