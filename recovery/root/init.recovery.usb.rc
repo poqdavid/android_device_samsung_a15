@@ -5,6 +5,13 @@ on init
     setprop vendor.usb.acm_port0 ""
     setprop vendor.usb.acm_port1 ""
     setprop vendor.usb.acm_enable 0
+    # Samsung's USB notifier keeps OTG events on hold after boot until
+    # Android reports the lock screen state, or a PC or charger is plugged
+    # in, and keeps host mode blocked while the state is unknown. Nothing in
+    # recovery reports it, so an OTG drive never switched the port to host
+    # mode. 0 is "unlocked", which releases the held events and the block.
+    # TWRP's a15 tree ships an older usb_notify_layer.ko without this wait.
+    write /sys/class/usb_notify/usb_control/usb_sl 0
 
 on fs
     mkdir /config
