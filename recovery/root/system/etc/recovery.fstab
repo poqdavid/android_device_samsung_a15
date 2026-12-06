@@ -32,4 +32,11 @@ system						/system		f2fs	ro			wait,logical,first_stage_mount
 /dev/block/by-name/boot				/boot		emmc	defaults		defaults
 /dev/block/by-name/recovery			/recovery	emmc	defaults		defaults
 /dev/block/by-name/misc				/misc		emmc	defaults		defaults
+
+# USB drives are matched by the controller they are plugged into, as in the
+# stock fstab, not by an sdX name. OrangeFox then picks one up from the
+# hotplug event the moment it is plugged in, whatever name and partition it
+# gets. A fixed /dev/block/sdd1 only finds a drive that comes up as sdd with
+# its data on the first partition, and is only rechecked when mounting.
+/devices/platform/soc/mt_usb*			/usb_otg	auto	utf8			voldmanaged=usb:auto,display="USB-Storage"
 #
